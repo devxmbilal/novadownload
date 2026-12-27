@@ -19,7 +19,8 @@ NovaDownload is a modern, fast desktop download manager built with **Tauri 2**, 
 - **Smart Categorization**: Automatically organizes downloads into Videos, Music, Documents, Images, Archives, and Programs.
 - **Clipboard URL Monitor**: Detects copied download links and prompts to download.
 - **FFmpeg Detection**: Detects a local FFmpeg binary (or a custom path in Settings) for media workflows.
-- **Browser Extension**: One-click right-click context menu and popup download handoff for Chrome and Firefox.
+- **Browser Extension**: One-click right-click context menu and popup download handoff for Chrome and Firefox. The extension is bundled with the installer and a first-launch setup dialog walks you through loading it (also under Settings > Browser Bridge).
+- **Auto-Update**: Installed copies check GitHub Releases on startup, download signed updates in the background, and prompt to restart. See [docs/releasing.md](docs/releasing.md).
 - **Windows Tray Integration**: Minimizes to tray, supports background operations, and native desktop notifications.
 
 ---

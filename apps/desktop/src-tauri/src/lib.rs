@@ -116,6 +116,18 @@ pub fn run() {
                 extractor,
             };
 
+            // Pre-warm yt-dlp in the background: on first install this
+            // downloads the binary now, so the first YouTube URL the user
+            // pastes doesn't have to wait for it.
+            let prewarm_extractor = state.extractor.clone();
+            let prewarm_handle = app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                match prewarm_extractor.ensure_binary(&prewarm_handle).await {
+                    Ok(path) => info!("yt-dlp ready at {:?}", path),
+                    Err(e) => info!("yt-dlp pre-warm skipped: {}", e),
+                }
+            });
+
             app.manage(state);
 
             // Setup System Tray
@@ -226,6 +238,7 @@ pub fn run() {
             commands::get_extractor_status,
             commands::extract_media_info,
             commands::create_media_download,
+            commands::get_extension_paths,
             commands::delete_missing_downloads,
             commands::list_schedules,
             commands::create_schedule,

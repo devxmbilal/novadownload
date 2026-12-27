@@ -456,6 +456,8 @@ pub async fn spawn_media_download(
     cmd.arg("--no-playlist");
     cmd.arg("--newline");
     cmd.arg("--no-colors");
+    // Fail fast instead of retrying for minutes before the download starts.
+    cmd.args(["--socket-timeout", "30", "--retries", "3", "--extractor-retries", "2", "--fragment-retries", "3"]);
     cmd.env("PYTHONIOENCODING", "utf-8");
     // Respect the global speed limit for media downloads too (previously
     // the limiter only applied to the chunk engine).

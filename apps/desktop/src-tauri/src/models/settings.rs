@@ -27,6 +27,11 @@ pub struct AppSettings {
     // serde(default) keeps settings saved by older versions loading fine.
     #[serde(default)]
     pub media_cookies_browser: String,
+    // True once the user has dismissed the first-run browser-extension
+    // setup dialog. serde(default) keeps older settings files loading
+    // (they will see the dialog once, which announces the feature).
+    #[serde(default)]
+    pub extension_setup_seen: bool,
 }
 
 impl Default for AppSettings {
@@ -66,6 +71,7 @@ impl Default for AppSettings {
             browser_bridge_token: uuid::Uuid::new_v4().to_string(),
             ffmpeg_path: None,
             media_cookies_browser: String::new(),
+            extension_setup_seen: false,
         }
     }
 }

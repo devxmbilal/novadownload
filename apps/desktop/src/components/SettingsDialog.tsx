@@ -18,6 +18,7 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { useUIStore } from '../stores/uiStore';
 import { useSettingsStore } from '../stores/settingsStore';
 import { AppSettings } from '../types';
+import { ExtensionSetupDialog } from './ExtensionSetupDialog';
 
 export const SettingsDialog: React.FC = () => {
   const { isSettingsOpen, closeSettings } = useUIStore();
@@ -26,6 +27,7 @@ export const SettingsDialog: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'general' | 'downloads' | 'browser' | 'ffmpeg'>('general');
   const [formData, setFormData] = useState<AppSettings | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
+  const [showExtensionSetup, setShowExtensionSetup] = useState(false);
 
   useEffect(() => {
     if (isSettingsOpen) {
@@ -305,6 +307,17 @@ export const SettingsDialog: React.FC = () => {
                   <p className="text-muted-foreground text-[11px]">
                     The Chrome/Firefox browser extension communicates with NovaDownload locally via this port.
                   </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowExtensionSetup(true)}
+                    className="mt-2 px-3 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold transition cursor-pointer"
+                  >
+                    Add / load browser extension…
+                  </button>
+                  <p className="text-muted-foreground text-[11px] mt-1.5">
+                    Opens the step-by-step guide with the bundled extension
+                    folder for Chrome, Edge, Brave, or Firefox.
+                  </p>
                 </div>
 
                 <div className="space-y-1.5">
@@ -416,6 +429,15 @@ export const SettingsDialog: React.FC = () => {
           </button>
         </div>
       </div>
+      <ExtensionSetupDialog
+        open={showExtensionSetup}
+        onClose={(dontShowAgain) => {
+          setShowExtensionSetup(false);
+          if (dontShowAgain && formData) {
+            setFormData({ ...formData, extension_setup_seen: true });
+          }
+        }}
+      />
     </div>
   );
 };

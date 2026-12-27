@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { DownloadTable } from './components/DownloadTable';
@@ -8,6 +8,7 @@ import { AddDownloadDialog } from './components/AddDownloadDialog';
 import { SettingsDialog } from './components/SettingsDialog';
 import { DownloadCompleteModal } from './components/DownloadCompleteModal';
 import { ContextMenu } from './components/ContextMenu';
+import { ExtensionSetupDialog } from './components/ExtensionSetupDialog';
 import { DashboardView } from './components/DashboardView';
 import { ScheduledView } from './components/ScheduledView';
 import { useDownloadStore } from './stores/downloadStore';
@@ -15,7 +16,7 @@ import { useSettingsStore } from './stores/settingsStore';
 import { useUIStore } from './stores/uiStore';
 import { listen } from '@tauri-apps/api/event';
 import { readText } from '@tauri-apps/plugin-clipboard-manager';
-import { checkForUpdatesInteractive } from './lib/updater';
+import { checkForUpdatesInBackground } from './lib/updater';
 
 export function App() {
   const {
@@ -27,14 +28,37 @@ export function App() {
     deleteDownload,
   } = useDownloadStore();
 
-  const { fetchSettings, detectFFmpeg } = useSettingsStore();
+  const { fetchSettings, detectFFmpeg, settings, updateSettings } = useSettingsStore();
   const { currentView, openAddDialog, openSettings, viewMode, addDialogSessions, closeAddDialog } = useUIStore();
+  const [showExtensionSetup, setShowExtensionSetup] = useState(false);
+  const extensionSetupPromptedRef = useRef(false);
 
-  // Startup update check. The same helper powers the About menu's manual
-  // "Check for Updates" item, so both paths behave identically.
+  // Startup update check: silent, downloads in the background, then
+  // prompts to restart. Delayed a few seconds so it never competes with
+  // first paint. The About menu keeps the manual interactive check.
   useEffect(() => {
-    void checkForUpdatesInteractive();
+    const timer = setTimeout(() => {
+      void checkForUpdatesInBackground();
+    }, 3000);
+    return () => clearTimeout(timer);
   }, []);
+
+  // First-run browser-extension setup: show once until the user finishes
+  // or dismisses it with "Don't show again" (persisted in settings).
+  // Also reachable any time from Settings > Browser Bridge.
+  useEffect(() => {
+    if (settings && !settings.extension_setup_seen && !extensionSetupPromptedRef.current) {
+      extensionSetupPromptedRef.current = true;
+      setShowExtensionSetup(true);
+    }
+  }, [settings]);
+
+  const handleExtensionSetupClose = (dontShowAgain: boolean) => {
+    setShowExtensionSetup(false);
+    if (dontShowAgain) {
+      void updateSettings({ extension_setup_seen: true });
+    }
+  };
 
   useEffect(() => {
     // Initial fetch
@@ -163,6 +187,7 @@ export function App() {
         />
       ))}
       <SettingsDialog />
+      <ExtensionSetupDialog open={showExtensionSetup} onClose={handleExtensionSetupClose} />
       <DownloadCompleteModal />
       <ContextMenu />
     </div>

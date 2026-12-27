@@ -24,6 +24,33 @@ import { formatBytes } from '../lib/utils';
 import { UrlProbeResult, MediaInfo, MediaFormat, MediaDownloadRequest } from '../types';
 import { readText } from '@tauri-apps/plugin-clipboard-manager';
 
+// Shared across dialog instances: pasting the same YouTube URL again (or
+// the blur handler re-triggering after the debounce) must not pay for a
+// second full extraction. Results are reused for 10 minutes and identical
+// in-flight requests share one promise.
+const MEDIA_INFO_CACHE_MS = 10 * 60 * 1000;
+const mediaInfoCache = new Map<string, { at: number; info: MediaInfo }>();
+const mediaInfoInFlight = new Map<string, Promise<MediaInfo>>();
+
+function fetchMediaInfo(url: string): Promise<MediaInfo> {
+  const cached = mediaInfoCache.get(url);
+  if (cached && Date.now() - cached.at < MEDIA_INFO_CACHE_MS) {
+    return Promise.resolve(cached.info);
+  }
+  const inFlight = mediaInfoInFlight.get(url);
+  if (inFlight) return inFlight;
+  const request = invoke<MediaInfo>('extract_media_info', { url })
+    .then((info) => {
+      mediaInfoCache.set(url, { at: Date.now(), info });
+      return info;
+    })
+    .finally(() => {
+      mediaInfoInFlight.delete(url);
+    });
+  mediaInfoInFlight.set(url, request);
+  return request;
+}
+
 export interface AddDownloadDialogProps {
   session?: AddDialogSession;
   index?: number;
@@ -80,6 +107,18 @@ export const AddDownloadDialog: React.FC<AddDownloadDialogProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef({ mouseX: 0, mouseY: 0, posX: 0, posY: 0 });
   const probeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Last URL we already probed/extracted, so blur after typing doesn't
+  // re-run the same extraction. Cleared on error so retry still works.
+  const lastHandledUrlRef = useRef('');
+  const latestUrlRef = useRef('');
+  const extractSeqRef = useRef(0);
+  const [extractSlow, setExtractSlow] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (probeTimerRef.current) clearTimeout(probeTimerRef.current);
+    };
+  }, []);
 
   const handleHeaderMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
@@ -190,6 +229,13 @@ export const AddDownloadDialog: React.FC<AddDownloadDialogProps> = ({
     if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
       return;
     }
+    latestUrlRef.current = trimmed;
+    // Same URL already handled (e.g. blur right after the typing debounce
+    // fired): don't extract/probe it a second time.
+    if (trimmed === lastHandledUrlRef.current) {
+      return;
+    }
+    lastHandledUrlRef.current = trimmed;
 
     if (checkIfMediaUrl(trimmed)) {
       setIsMediaUrl(true);
@@ -246,10 +292,22 @@ export const AddDownloadDialog: React.FC<AddDownloadDialogProps> = ({
   };
 
   const handleExtractMedia = async (targetUrl: string) => {
+    const seq = ++extractSeqRef.current;
+    latestUrlRef.current = targetUrl.trim();
     setIsExtractingMedia(true);
+    setExtractSlow(false);
     setProbeError(null);
+    // If this takes a while, say why instead of a bare spinner: on first
+    // install yt-dlp may still be downloading in the background.
+    const slowTimer = setTimeout(() => {
+      if (extractSeqRef.current === seq) setExtractSlow(true);
+    }, 8000);
     try {
-      const info = await invoke<MediaInfo>('extract_media_info', { url: targetUrl });
+      const info = await fetchMediaInfo(targetUrl.trim());
+      // Ignore stale responses if the user already changed the URL.
+      if (extractSeqRef.current !== seq || latestUrlRef.current !== targetUrl.trim()) {
+        return;
+      }
       setMediaInfo(info);
       if (info && info.title) {
         setFileName(info.title);
@@ -266,9 +324,18 @@ export const AddDownloadDialog: React.FC<AddDownloadDialogProps> = ({
         }
       }
     } catch (e: any) {
+      if (extractSeqRef.current !== seq) return;
+      // Allow the same URL to be retried (blur / Retry button).
+      if (lastHandledUrlRef.current === targetUrl.trim()) {
+        lastHandledUrlRef.current = '';
+      }
       setProbeError(`Video extraction: ${e?.toString() || 'Could not parse media'}.`);
     } finally {
-      setIsExtractingMedia(false);
+      clearTimeout(slowTimer);
+      if (extractSeqRef.current === seq) {
+        setIsExtractingMedia(false);
+        setExtractSlow(false);
+      }
     }
   };
 
@@ -480,10 +547,17 @@ export const AddDownloadDialog: React.FC<AddDownloadDialogProps> = ({
                 {isProbing || isExtractingMedia ? (
                   <div className="flex items-center gap-1.5 px-3 py-2 rounded-md bg-secondary text-muted-foreground">
                     <Loader2 className="w-4 h-4 animate-spin text-primary" />
-                    <span>Analyzing...</span>
+                    <span>{isExtractingMedia ? 'Fetching video info...' : 'Analyzing...'}</span>
                   </div>
                 ) : null}
               </div>
+              {extractSlow && isExtractingMedia && (
+                <p className="text-[11px] text-muted-foreground">
+                  Still working — on first install NovaDownload may still be
+                  downloading its video helper (yt-dlp) in the background.
+                  This only happens once.
+                </p>
+              )}
               {probeError && (
                 <div className="flex flex-col gap-1.5 p-2.5 rounded bg-amber-500/10 border border-amber-500/20 text-amber-500 text-[11px] mt-1">
                   <div className="flex items-start gap-1.5">

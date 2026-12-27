@@ -1,11 +1,22 @@
 use crate::errors::{AppError, AppResult};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tracing::{error, info};
+
+/// How long a successful media-info extraction is reused. Pasting the same
+/// YouTube URL again (or the dialog re-triggering on blur) should be instant
+/// instead of paying for another full yt-dlp extraction.
+const INFO_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+/// Hard cap for one extraction so a stuck network/YouTube check fails with a
+/// clear message instead of leaving the dialog on "Analyzing..." forever.
+const EXTRACT_TIMEOUT: Duration = Duration::from_secs(45);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaFormat {
@@ -57,7 +68,59 @@ pub struct ExtractorStatus {
 #[derive(Clone, Default)]
 pub struct ExtractorService {
     custom_path: Option<String>,
-    cookies_browser: std::sync::Arc<std::sync::RwLock<Option<String>>>,
+    cookies_browser: Arc<RwLock<Option<String>>>,
+    /// Resolved yt-dlp path, cached so we don't spawn `yt-dlp --version`
+    /// (a slow process start, especially under Windows antivirus) on every
+    /// URL the user pastes.
+    binary_cache: Arc<RwLock<Option<PathBuf>>>,
+    /// Recent extraction results keyed by normalized URL + cookies browser.
+    info_cache: Arc<RwLock<HashMap<String, (Instant, MediaInfo)>>>,
+    /// Serializes first-run binary downloads so the startup pre-warm and a
+    /// user-pasted URL don't download yt-dlp twice at the same time.
+    ensure_lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// yt-dlp executable name for this OS.
+fn binary_file_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "yt-dlp.exe"
+    } else {
+        "yt-dlp"
+    }
+}
+
+/// Official standalone yt-dlp release asset for this OS/arch.
+fn binary_download_url() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+    } else if cfg!(target_os = "macos") {
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos"
+    } else if cfg!(target_arch = "aarch64") {
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64"
+    } else {
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux"
+    }
+}
+
+/// Arguments for a fast-failing metadata extraction. yt-dlp's defaults retry
+/// a lot, which is why a slow/blocked YouTube check used to hang the dialog
+/// for a very long time before showing anything.
+fn build_extract_args(normalized_url: &str, cookie_args: &[String]) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        "--dump-single-json".to_string(),
+        "--no-warnings".to_string(),
+        "--no-playlist".to_string(),
+        "--skip-download".to_string(),
+        "--socket-timeout".to_string(),
+        "15".to_string(),
+        "--retries".to_string(),
+        "2".to_string(),
+        "--extractor-retries".to_string(),
+        "2".to_string(),
+    ];
+    args.extend(cookie_args.iter().cloned());
+    args.push(normalized_url.to_string());
+    args
 }
 
 /// Normalize a user-selected browser name for yt-dlp's
@@ -75,7 +138,7 @@ impl ExtractorService {
     pub fn new(custom_path: Option<String>) -> Self {
         Self {
             custom_path,
-            cookies_browser: std::sync::Arc::new(std::sync::RwLock::new(None)),
+            ..Self::default()
         }
     }
 
@@ -98,6 +161,33 @@ impl ExtractorService {
             }
             None => Vec::new(),
         }
+    }
+
+    fn cache_key(&self, normalized_url: &str) -> String {
+        let browser = self
+            .cookies_browser
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_default();
+        format!("{browser}\n{normalized_url}")
+    }
+
+    fn cached_info(&self, key: &str) -> Option<MediaInfo> {
+        let cache = self.info_cache.read().unwrap_or_else(|e| e.into_inner());
+        cache.get(key).and_then(|(at, info)| {
+            if at.elapsed() < INFO_CACHE_TTL {
+                Some(info.clone())
+            } else {
+                None
+            }
+        })
+    }
+
+    fn store_info(&self, key: String, info: &MediaInfo) {
+        let mut cache = self.info_cache.write().unwrap_or_else(|e| e.into_inner());
+        cache.retain(|_, (at, _)| at.elapsed() < INFO_CACHE_TTL);
+        cache.insert(key, (Instant::now(), info.clone()));
     }
 
     /// Check if a URL looks like a supported media website (YouTube, TikTok, Facebook, Dailymotion, etc.) or media stream
@@ -184,35 +274,58 @@ impl ExtractorService {
         trimmed.to_string()
     }
 
-    /// Resolve path to yt-dlp executable
+    fn remember_binary(&self, path: PathBuf) -> PathBuf {
+        if let Ok(mut slot) = self.binary_cache.write() {
+            *slot = Some(path.clone());
+        }
+        path
+    }
+
+    /// Resolve path to yt-dlp executable (cached after the first lookup).
     pub async fn resolve_binary_path(&self, app: &AppHandle) -> Option<PathBuf> {
+        if let Ok(slot) = self.binary_cache.read() {
+            if let Some(cached) = slot.as_ref() {
+                // "yt-dlp" is the PATH sentinel; anything else must exist.
+                if cached.as_os_str() == "yt-dlp" || cached.exists() {
+                    return Some(cached.clone());
+                }
+            }
+        }
+
         if let Some(ref p) = self.custom_path {
             let path = PathBuf::from(p);
             if path.exists() {
-                return Some(path);
+                return Some(self.remember_binary(path));
             }
         }
 
-        // 1. Check AppData / bin / yt-dlp.exe
+        // 1. Check AppData / bin / yt-dlp[.exe]
         if let Ok(app_dir) = app.path().app_data_dir() {
-            let app_bin = app_dir.join("bin").join("yt-dlp.exe");
+            let app_bin = app_dir.join("bin").join(binary_file_name());
             if app_bin.exists() {
-                return Some(app_bin);
+                return Some(self.remember_binary(app_bin));
             }
         }
 
-        // 2. Check AppLocalData / bin / yt-dlp.exe
+        // 2. Check AppLocalData / bin / yt-dlp[.exe]
         if let Some(data_dir) = dirs::data_dir() {
-            let roaming_bin = data_dir.join("NovaDownload").join("bin").join("yt-dlp.exe");
+            let roaming_bin = data_dir
+                .join("NovaDownload")
+                .join("bin")
+                .join(binary_file_name());
             if roaming_bin.exists() {
-                return Some(roaming_bin);
+                return Some(self.remember_binary(roaming_bin));
             }
         }
 
-        // 3. Check system PATH
-        if let Ok(output) = Command::new("yt-dlp").arg("--version").output().await {
+        // 3. Check system PATH (spawns a process, so only until first hit)
+        let mut cmd = Command::new("yt-dlp");
+        cmd.arg("--version");
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        if let Ok(output) = cmd.output().await {
             if output.status.success() {
-                return Some(PathBuf::from("yt-dlp"));
+                return Some(self.remember_binary(PathBuf::from("yt-dlp")));
             }
         }
 
@@ -251,13 +364,21 @@ impl ExtractorService {
         }
     }
 
-    /// Automatically ensure yt-dlp.exe is downloaded and ready in AppData/bin
+    /// Automatically ensure the yt-dlp binary for this OS is downloaded and
+    /// ready in AppData/bin. Called in the background at startup (pre-warm)
+    /// so the first pasted YouTube URL doesn't wait for this download.
     pub async fn ensure_binary(&self, app: &AppHandle) -> AppResult<PathBuf> {
         if let Some(existing) = self.resolve_binary_path(app).await {
             return Ok(existing);
         }
 
-        // Download official standalone yt-dlp.exe from GitHub
+        // Only one download at a time; waiters re-check afterwards.
+        let _guard = self.ensure_lock.lock().await;
+        if let Some(existing) = self.resolve_binary_path(app).await {
+            return Ok(existing);
+        }
+
+        // Download the official standalone yt-dlp build for this OS.
         let app_dir = app
             .path()
             .app_data_dir()
@@ -268,17 +389,19 @@ impl ExtractorService {
             .await
             .map_err(|e| AppError::FileSystem(e.to_string()))?;
 
-        let dest = bin_dir.join("yt-dlp.exe");
+        let dest = bin_dir.join(binary_file_name());
+        // Write to a temp name and rename, so a half-downloaded binary is
+        // never picked up as "installed" by resolve_binary_path.
+        let tmp_dest = bin_dir.join(format!("{}.download", binary_file_name()));
         info!("Downloading yt-dlp standalone binary to {:?}", dest);
 
-        let url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
         let client = Client::builder()
-            .timeout(std::time::Duration::from_secs(60))
+            .timeout(Duration::from_secs(120))
             .build()
             .unwrap_or_default();
 
         let response = client
-            .get(url)
+            .get(binary_download_url())
             .send()
             .await
             .map_err(|e| AppError::Network(format!("Failed to download yt-dlp binary: {}", e)))?;
@@ -295,34 +418,52 @@ impl ExtractorService {
             .await
             .map_err(|e| AppError::Network(format!("Failed to read yt-dlp binary payload: {}", e)))?;
 
-        let mut file = tokio::fs::File::create(&dest)
+        let mut file = tokio::fs::File::create(&tmp_dest)
             .await
             .map_err(|e| AppError::FileSystem(e.to_string()))?;
         file.write_all(&bytes).await.map_err(|e| AppError::FileSystem(e.to_string()))?;
         file.flush().await.map_err(|e| AppError::FileSystem(e.to_string()))?;
+        drop(file);
 
-        info!("Successfully downloaded and installed yt-dlp.exe at {:?}", dest);
-        Ok(dest)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = tokio::fs::set_permissions(&tmp_dest, std::fs::Permissions::from_mode(0o755)).await;
+        }
+
+        tokio::fs::rename(&tmp_dest, &dest)
+            .await
+            .map_err(|e| AppError::FileSystem(e.to_string()))?;
+
+        info!("Successfully downloaded and installed yt-dlp at {:?}", dest);
+        Ok(self.remember_binary(dest))
     }
 
-    /// Extract media metadata and available formats for a video URL
+    /// Extract media metadata and available formats for a video URL.
+    /// Recent results for the same URL are served from cache, and the
+    /// yt-dlp process is time-boxed so the dialog never hangs indefinitely.
     pub async fn extract_info(&self, app: &AppHandle, url: &str) -> AppResult<MediaInfo> {
-        let bin_path = self.ensure_binary(app).await?;
         let normalized_url = Self::normalize_url(url);
+        let cache_key = self.cache_key(&normalized_url);
+        if let Some(cached) = self.cached_info(&cache_key) {
+            return Ok(cached);
+        }
 
-        let mut args: Vec<String> = vec![
-            "--dump-single-json".to_string(),
-            "--no-warnings".to_string(),
-            "--no-playlist".to_string(),
-            "--skip-download".to_string(),
-        ];
-        args.extend(self.cookie_args());
-        args.push(normalized_url.to_string());
+        let bin_path = self.ensure_binary(app).await?;
+        let args = build_extract_args(&normalized_url, &self.cookie_args());
 
-        let output = Command::new(&bin_path)
-            .args(&args)
-            .output()
+        let mut cmd = Command::new(&bin_path);
+        cmd.args(&args);
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        let output = tokio::time::timeout(EXTRACT_TIMEOUT, cmd.output())
             .await
+            .map_err(|_| {
+                AppError::Internal(format!(
+                    "Timed out after {}s while fetching video info. Check your connection and try again; if YouTube is showing a sign-in check, enable Settings > Browser > 'Borrow cookies from' for the browser where you are logged in.",
+                    EXTRACT_TIMEOUT.as_secs()
+                ))
+            })?
             .map_err(|e| AppError::Internal(format!("Failed to execute extractor: {}", e)))?;
 
         if !output.status.success() {
@@ -493,7 +634,7 @@ impl ExtractorService {
             }
         }
 
-        Ok(MediaInfo {
+        let info = MediaInfo {
             id,
             title,
             url: url.to_string(),
@@ -502,7 +643,9 @@ impl ExtractorService {
             uploader,
             extractor,
             formats,
-        })
+        };
+        self.store_info(cache_key, &info);
+        Ok(info)
     }
 }
 
@@ -517,6 +660,35 @@ mod tests {
         assert_eq!(normalize_cookies_browser("EDGE").as_deref(), Some("edge"));
         assert_eq!(normalize_cookies_browser(""), None);
         assert_eq!(normalize_cookies_browser("not-a-browser"), None);
+    }
+
+    #[test]
+    fn test_build_extract_args_fast_fail() {
+        let args = build_extract_args(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            &["--cookies-from-browser".to_string(), "chrome".to_string()],
+        );
+        // Fast-fail limits must be present so extraction can't hang forever.
+        let has_pair = |flag: &str, value: &str| {
+            args.windows(2).any(|w| w[0] == flag && w[1] == value)
+        };
+        assert!(has_pair("--socket-timeout", "15"));
+        assert!(has_pair("--retries", "2"));
+        assert!(has_pair("--extractor-retries", "2"));
+        assert!(has_pair("--cookies-from-browser", "chrome"));
+        // URL stays last so it can't be swallowed as a flag value.
+        assert_eq!(args.last().map(String::as_str), Some("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+    }
+
+    #[test]
+    fn test_binary_name_matches_os() {
+        if cfg!(target_os = "windows") {
+            assert_eq!(binary_file_name(), "yt-dlp.exe");
+            assert!(binary_download_url().ends_with("/yt-dlp.exe"));
+        } else {
+            assert_eq!(binary_file_name(), "yt-dlp");
+            assert!(!binary_download_url().ends_with(".exe"));
+        }
     }
 
     #[test]
