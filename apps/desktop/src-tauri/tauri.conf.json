@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run build && npm --workspace=@novadownload/extension run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -49,6 +49,10 @@
       "certificateThumbprint": null,
       "digestAlgorithm": "sha256",
       "timestampUrl": ""
+    },
+    "resources": {
+      "../../extension/dist/chrome/": "extensions/chrome/",
+      "../../extension/dist/firefox/": "extensions/firefox/"
     },
     "createUpdaterArtifacts": false
   },

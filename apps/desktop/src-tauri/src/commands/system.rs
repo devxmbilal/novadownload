@@ -1,6 +1,59 @@
 use crate::models::{DownloadStatus, SystemStats};
 use crate::state::AppState;
-use tauri::State;
+use serde::Serialize;
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager, State};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ExtensionPaths {
+    pub chrome: String,
+    pub firefox: String,
+    pub chrome_exists: bool,
+    pub firefox_exists: bool,
+}
+
+/// Locate the bundled browser-extension folders so the first-run setup
+/// dialog can tell the user exactly which folder to "Load unpacked".
+/// Installed builds ship them as Tauri resources (`extensions/chrome`,
+/// `extensions/firefox`); in development we fall back to the extension
+/// build output in the monorepo.
+#[tauri::command]
+pub fn get_extension_paths(app: AppHandle) -> ExtensionPaths {
+    let resource_dir = app
+        .path()
+        .resource_dir()
+        .unwrap_or_else(|_| PathBuf::from("."));
+
+    let resolve = |browser: &str| -> (String, bool) {
+        let candidates = [
+            resource_dir.join("extensions").join(browser),
+            // Dev fallback: apps/extension/dist/<browser> relative to
+            // apps/desktop/src-tauri (compile-time path, only exists on
+            // the developer's machine).
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../extension/dist")).join(browser),
+        ];
+        for candidate in &candidates {
+            if candidate.join("manifest.json").exists() {
+                return (candidate.to_string_lossy().to_string(), true);
+            }
+        }
+        // Not built/bundled yet: still report where it will live so the UI
+        // can explain instead of showing an empty path.
+        (
+            candidates[0].to_string_lossy().to_string(),
+            false,
+        )
+    };
+
+    let (chrome, chrome_exists) = resolve("chrome");
+    let (firefox, firefox_exists) = resolve("firefox");
+    ExtensionPaths {
+        chrome,
+        firefox,
+        chrome_exists,
+        firefox_exists,
+    }
+}
 
 #[tauri::command]
 pub async fn open_file_or_dir(path: String) -> Result<(), String> {

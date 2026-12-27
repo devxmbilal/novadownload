@@ -120,6 +120,14 @@ export interface AppSettings {
   browser_bridge_token: string;
   ffmpeg_path?: string;
   media_cookies_browser: string;
+  extension_setup_seen: boolean;
+}
+
+export interface ExtensionPaths {
+  chrome: string;
+  firefox: string;
+  chrome_exists: boolean;
+  firefox_exists: boolean;
 }
 
 export interface SystemStats {
