@@ -408,6 +408,25 @@ impl DownloadEngine {
             return Err(AppError::Cancelled);
         }
 
+        // Integrity gate: only rename a .part file that is provably complete.
+        // The tracked chunk bytes must match the expected total, and the
+        // .part file on disk must be exactly that size (it is pre-allocated
+        // to the full size, so a short transfer would otherwise rename a
+        // file with a zero-filled tail and mark it completed).
+        if let Some(expected_size) = dl.file_size {
+            let tracked_bytes: i64 = chunk_downloaded_map.values().sum();
+            let on_disk_bytes = tokio::fs::metadata(&part_path)
+                .await
+                .map(|m| m.len() as i64)
+                .unwrap_or(-1);
+            if tracked_bytes != expected_size || on_disk_bytes != expected_size {
+                return Err(AppError::Network(format!(
+                    "Incomplete multi-connection download: expected {} bytes, received {} bytes ({} bytes on disk); file not finalized",
+                    expected_size, tracked_bytes, on_disk_bytes
+                )));
+            }
+        }
+
         // Atomic rename: .part → final
         if part_path.exists() {
             if final_path.exists() {
@@ -637,6 +656,24 @@ impl DownloadEngine {
 
         if cancel_token.is_cancelled() {
             return Err(AppError::Cancelled);
+        }
+
+        // Integrity gate: a clean EOF is not proof of a complete file (the
+        // server can close the connection early without a stream error).
+        // Require the received byte count to match the known total size
+        // before finalizing, so truncated transfers stay resumable instead
+        // of being marked completed.
+        if let Some(expected_size) = dl.file_size {
+            let on_disk_bytes = tokio::fs::metadata(&part_path)
+                .await
+                .map(|m| m.len() as i64)
+                .unwrap_or(-1);
+            if monotonic_downloaded != expected_size || on_disk_bytes != expected_size {
+                return Err(AppError::Network(format!(
+                    "Incomplete download: expected {} bytes, received {} bytes ({} bytes on disk); file not finalized",
+                    expected_size, monotonic_downloaded, on_disk_bytes
+                )));
+            }
         }
 
         // Rename from .part to final

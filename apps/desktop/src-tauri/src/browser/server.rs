@@ -78,20 +78,10 @@ async fn download_handler(
     headers: HeaderMap,
     Json(payload): Json<BrowserDownloadPayload>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    // Validate bearer token from header or body
-    let auth_header = headers
-        .get("Authorization")
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "));
-
-    let token_matches = match (auth_header, &payload.token) {
-        (Some(token), _) => token == state.token,
-        (None, Some(token)) => token == &state.token,
-        (None, None) => false,
-    };
-
-    if !token_matches {
-        // For local development convenience and first handshake, we can check or enforce token
+    // Validate bearer token from header or body. Fail closed: a missing or
+    // wrong token must never fall through to accepting the download.
+    if !is_authorized(&state.token, &headers, payload.token.as_deref()) {
+        return Err(StatusCode::UNAUTHORIZED);
     }
 
     info!("Received download from browser extension: {}", payload.url);
@@ -117,10 +107,25 @@ pub struct MediaInfoQuery {
     pub url: String,
 }
 
+fn is_authorized(state_token: &str, headers: &HeaderMap, payload_token: Option<&str>) -> bool {
+    if state_token.is_empty() {
+        return false;
+    }
+    let header_token = headers
+        .get("Authorization")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "));
+    header_token == Some(state_token) || payload_token == Some(state_token)
+}
+
 async fn media_info_handler(
     State(state): State<Arc<BridgeState>>,
+    headers: HeaderMap,
     axum::extract::Query(query): axum::extract::Query<MediaInfoQuery>,
 ) -> Result<impl IntoResponse, StatusCode> {
+    if !is_authorized(&state.token, &headers, None) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
     use tauri::Manager;
     let app_state = state.app_handle.state::<crate::state::AppState>();
     match app_state.extractor.extract_info(&state.app_handle, &query.url).await {
@@ -132,5 +137,41 @@ async fn media_info_handler(
             "success": false,
             "error": e.to_string()
         }))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers_with_bearer(token: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        if let Ok(value) = format!("Bearer {token}").parse() {
+            headers.insert("Authorization", value);
+        }
+        headers
+    }
+
+    #[test]
+    fn accepts_matching_header_token() {
+        assert!(is_authorized("secret", &headers_with_bearer("secret"), None));
+    }
+
+    #[test]
+    fn accepts_matching_body_token() {
+        assert!(is_authorized("secret", &HeaderMap::new(), Some("secret")));
+    }
+
+    #[test]
+    fn rejects_missing_or_wrong_token() {
+        assert!(!is_authorized("secret", &HeaderMap::new(), None));
+        assert!(!is_authorized("secret", &headers_with_bearer("wrong"), None));
+        assert!(!is_authorized("secret", &HeaderMap::new(), Some("wrong")));
+    }
+
+    #[test]
+    fn rejects_when_configured_token_is_empty() {
+        assert!(!is_authorized("", &headers_with_bearer(""), None));
+        assert!(!is_authorized("", &HeaderMap::new(), Some("")));
     }
 }

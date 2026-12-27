@@ -300,7 +300,11 @@ async function fetchQualitiesForUrl(url: string, videoEl?: HTMLVideoElement, onU
   });
 
   try {
-    const res = await fetch(`${BRIDGE_URL}/api/v1/media-info?url=${encodeURIComponent(url)}`);
+    const bridgeToken = (await chrome.storage.local.get('token'))?.token as string | undefined;
+    const res = await fetch(
+      `${BRIDGE_URL}/api/v1/media-info?url=${encodeURIComponent(url)}`,
+      bridgeToken ? { headers: { Authorization: `Bearer ${bridgeToken}` } } : undefined,
+    );
     if (res.ok) {
       const data = await res.json();
       if (data.success && data.info) {
@@ -472,9 +476,13 @@ async function triggerDownload(formatId: string = 'best', isAudio: boolean = fal
   const videoTitle = getYouTubeVideoTitle();
 
   try {
+    const bridgeToken = (await chrome.storage.local.get('token'))?.token as string | undefined;
     const response = await fetch(`${BRIDGE_URL}/api/v1/download`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(bridgeToken ? { Authorization: `Bearer ${bridgeToken}` } : {}),
+      },
       body: JSON.stringify({
         url: currentUrl,
         format_id: formatId,
@@ -482,6 +490,7 @@ async function triggerDownload(formatId: string = 'best', isAudio: boolean = fal
         file_size: fileSize,
         title: videoTitle || undefined,
         referrer: document.referrer,
+        token: bridgeToken || undefined,
       }),
     });
 

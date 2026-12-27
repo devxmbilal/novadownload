@@ -1,4 +1,5 @@
 import { spawn } from 'child_process';
+import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { fileURLToPath } from 'url';
@@ -17,19 +18,35 @@ const llvmBin = 'C:\\Program Files\\LLVM\\bin';
 const msvcLibs = path.join(rootDir, 'msvc_libs');
 const msvcInclude = path.join(rootDir, 'msvc_include');
 
-// Augment environment with Cargo, LLVM, and local MSVC toolchain
+// Augment environment with Cargo. The local clang-cl/MSVC override is a
+// Windows-only convenience for machines that actually have msvc_libs /
+// msvc_include checked out next to the repo; on every other platform (and
+// on Windows machines without those folders) the standard toolchain is used.
+const isWindows = process.platform === 'win32';
+const useLocalMsvc =
+  isWindows &&
+  fs.existsSync(msvcLibs) &&
+  fs.existsSync(msvcInclude) &&
+  fs.existsSync(llvmBin);
+
 const pathSeparator = path.delimiter;
 const existingPath = process.env.PATH || '';
-const newPath = [cargoBin, llvmBin, existingPath].filter(Boolean).join(pathSeparator);
+const pathEntries = [cargoBin];
+if (useLocalMsvc) pathEntries.push(llvmBin);
+pathEntries.push(existingPath);
+const newPath = pathEntries.filter(Boolean).join(pathSeparator);
 
 const env = {
   ...process.env,
   PATH: newPath,
-  CC: process.env.CC || 'clang-cl',
-  CXX: process.env.CXX || 'clang-cl',
-  LIB: process.env.LIB || msvcLibs,
-  INCLUDE: process.env.INCLUDE || msvcInclude,
 };
+
+if (useLocalMsvc) {
+  env.CC = process.env.CC || 'clang-cl';
+  env.CXX = process.env.CXX || 'clang-cl';
+  env.LIB = process.env.LIB || msvcLibs;
+  env.INCLUDE = process.env.INCLUDE || msvcInclude;
+}
 
 console.log(`[NovaDownload] Running Tauri CLI with action: ${action}`);
 console.log(`[NovaDownload] Cargo path: ${cargoBin}`);

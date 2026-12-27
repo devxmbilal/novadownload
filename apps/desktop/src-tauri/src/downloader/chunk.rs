@@ -134,6 +134,24 @@ pub async fn download_chunk_worker(
             continue;
         }
 
+        // A Range request must be answered with 206 Partial Content. A 200 OK
+        // means the server ignored the Range header and is sending the whole
+        // file from byte 0; writing that at this chunk's offset would corrupt
+        // the .part file. Fail this chunk instead of writing garbage.
+        if status.as_u16() != 206 {
+            let err_msg = format!(
+                "Server does not support Range requests (expected HTTP 206, got HTTP {}); multi-connection download aborted",
+                status.as_u16()
+            );
+            let _ = progress_tx
+                .send(ChunkProgressMsg::ChunkFailed {
+                    chunk_index,
+                    error: err_msg.clone(),
+                })
+                .await;
+            return Err(AppError::Network(err_msg));
+        }
+
         // Open file for random access writing at offset
         let mut file = match OpenOptions::new()
             .create(true)
@@ -233,15 +251,43 @@ pub async fn download_chunk_worker(
             continue;
         }
 
-        // If chunk completed
-        if chunk.start_byte + current_downloaded >= end_byte {
+        // Chunk is complete only once the next byte to request is past
+        // end_byte (ranges are inclusive, so a full chunk has
+        // start_byte + downloaded_bytes == end_byte + 1).
+        if chunk.start_byte + current_downloaded > end_byte {
             let _ = progress_tx.send(ChunkProgressMsg::ChunkCompleted { chunk_index }).await;
             return Ok(());
         }
+
+        // Clean EOF before the chunk range was fully received: treat it like
+        // an interruption and count it as a retry. (Successful data chunks
+        // reset `retries` above, so without this an early-EOF loop could
+        // retry forever, re-requesting the same tail bytes.)
+        retries += 1;
+        if retries >= MAX_RETRIES {
+            let err_msg = "Server closed connection before chunk completed and maximum retries exceeded".to_string();
+            let _ = progress_tx
+                .send(ChunkProgressMsg::ChunkFailed {
+                    chunk_index,
+                    error: err_msg.clone(),
+                })
+                .await;
+            return Err(AppError::Network(err_msg));
+        }
+        tokio::select! {
+            _ = cancel_token.cancelled() => return Err(AppError::Cancelled),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(400 * retries as u64)) => {}
+        }
     }
 
-    let _ = progress_tx.send(ChunkProgressMsg::ChunkCompleted { chunk_index }).await;
-    Ok(())
+    let err_msg = "Chunk download exhausted retries without completing".to_string();
+    let _ = progress_tx
+        .send(ChunkProgressMsg::ChunkFailed {
+            chunk_index,
+            error: err_msg.clone(),
+        })
+        .await;
+    Err(AppError::Network(err_msg))
 }
 
 #[cfg(test)]

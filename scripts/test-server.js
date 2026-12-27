@@ -1,7 +1,7 @@
 // Development Test HTTP Server for NovaDownload
 // Supports: Large files, Range requests (206 Partial Content), Slow download throttling, Simulated network failures, ETags
 
-const http = require('http');
+import http from 'http';
 
 const PORT = 8088;
 

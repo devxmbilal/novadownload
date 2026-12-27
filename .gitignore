@@ -9,7 +9,10 @@ target/
 src-tauri/target/
 apps/desktop/src-tauri/target/
 **/*.rs.bk
-Cargo.lock
+# Cargo.lock is committed for this binary app (deterministic builds)
+
+# Vite timestamp artifacts
+*.timestamp-*.mjs
 
 # Toolchain extraction & MSVC headers/libs
 msvc_libs

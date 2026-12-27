@@ -6,7 +6,7 @@
   "scripts": {
     "build:chrome": "vite build --config vite.chrome.config.ts",
     "build:firefox": "vite build --config vite.firefox.config.ts",
-    "build": "npm run build:chrome",
+    "build": "npm run build:chrome && npm run build:firefox",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
