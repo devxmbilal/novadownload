@@ -15,6 +15,7 @@ import { useSettingsStore } from './stores/settingsStore';
 import { useUIStore } from './stores/uiStore';
 import { listen } from '@tauri-apps/api/event';
 import { readText } from '@tauri-apps/plugin-clipboard-manager';
+import { checkForUpdatesInteractive } from './lib/updater';
 
 export function App() {
   const {
@@ -29,30 +30,10 @@ export function App() {
   const { fetchSettings, detectFFmpeg } = useSettingsStore();
   const { currentView, openAddDialog, openSettings, viewMode, addDialogSessions, closeAddDialog } = useUIStore();
 
-  // Auto-update check (desktop/Tauri runtime only). Fails silently in
-  // browser dev mode and when no signed update endpoint is published yet.
+  // Startup update check. The same helper powers the About menu's manual
+  // "Check for Updates" item, so both paths behave identically.
   useEffect(() => {
-    if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const { check } = await import('@tauri-apps/plugin-updater');
-        const update = await check();
-        if (cancelled || !update) return;
-        const proceed = window.confirm(
-          `NovaDownload ${update.version} is available. Update now? The app will restart after updating.`,
-        );
-        if (!proceed) return;
-        await update.downloadAndInstall();
-        const { relaunch } = await import('@tauri-apps/plugin-process');
-        await relaunch();
-      } catch (e) {
-        console.warn('Update check failed:', e);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+    void checkForUpdatesInteractive();
   }, []);
 
   useEffect(() => {

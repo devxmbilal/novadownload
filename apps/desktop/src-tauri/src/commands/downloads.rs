@@ -464,6 +464,10 @@ pub async fn spawn_media_download(
         cmd.arg("--limit-rate");
         cmd.arg(settings.global_speed_limit.to_string());
     }
+    // Borrow the user's browser cookies when configured (YouTube bot check).
+    for cookie_arg in state.extractor.cookie_args() {
+        cmd.arg(cookie_arg);
+    }
     cmd.args(&[
         "--progress-template",
         "download:NOVA_PROG:%(info.format_id)s:%(progress.downloaded_bytes)s:%(progress.total_bytes)s:%(progress.total_bytes_estimate)s:%(progress.speed)s:%(progress.eta)s",

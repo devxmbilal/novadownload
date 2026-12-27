@@ -15,6 +15,9 @@ pub async fn update_settings(
     // Update rate limit in engine as well
     state.engine.set_global_speed_limit(settings.global_speed_limit);
     state
+        .extractor
+        .set_cookies_browser(&settings.media_cookies_browser);
+    state
         .settings_mgr
         .update_settings(settings)
         .await

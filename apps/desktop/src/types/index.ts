@@ -119,6 +119,7 @@ export interface AppSettings {
   browser_bridge_port: number;
   browser_bridge_token: string;
   ffmpeg_path?: string;
+  media_cookies_browser: string;
 }
 
 export interface SystemStats {

@@ -336,6 +336,30 @@ export const SettingsDialog: React.FC = () => {
                     </button>
                   </div>
                 </div>
+
+                <div className="pt-2 border-t border-border/50 space-y-1.5">
+                  <label className="font-semibold text-foreground">Borrow Cookies From Browser (for YouTube etc.)</label>
+                  <select
+                    value={formData.media_cookies_browser || ''}
+                    onChange={(e) => handleChange('media_cookies_browser', e.target.value)}
+                    className="w-full px-3 py-2 rounded-md bg-secondary/60 border border-border focus:border-primary outline-none transition cursor-pointer"
+                  >
+                    <option value="">Off (default)</option>
+                    <option value="chrome">Chrome</option>
+                    <option value="edge">Microsoft Edge</option>
+                    <option value="brave">Brave</option>
+                    <option value="chromium">Chromium</option>
+                    <option value="firefox">Firefox</option>
+                  </select>
+                  <p className="text-muted-foreground text-[11px]">
+                    YouTube sometimes shows &ldquo;Sign in to confirm you&apos;re
+                    not a bot&rdquo;. NovaDownload has no login of its own:
+                    pick the browser where you are already logged in to
+                    YouTube, and NovaDownload will borrow that browser
+                    session for video downloads. Keep that browser closed
+                    while downloading if it asks.
+                  </p>
+                </div>
               </div>
             )}
 

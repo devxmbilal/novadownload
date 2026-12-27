@@ -103,6 +103,7 @@ pub fn run() {
 
             // Apply global speed limit
             engine.set_global_speed_limit(settings.global_speed_limit);
+            extractor.set_cookies_browser(&settings.media_cookies_browser);
 
             let state = AppState {
                 db,

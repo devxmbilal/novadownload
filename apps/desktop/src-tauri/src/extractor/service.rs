@@ -57,11 +57,47 @@ pub struct ExtractorStatus {
 #[derive(Clone, Default)]
 pub struct ExtractorService {
     custom_path: Option<String>,
+    cookies_browser: std::sync::Arc<std::sync::RwLock<Option<String>>>,
+}
+
+/// Normalize a user-selected browser name for yt-dlp's
+/// `--cookies-from-browser` option. Returns None for "off"/unknown values.
+fn normalize_cookies_browser(browser: &str) -> Option<String> {
+    match browser.trim().to_lowercase().as_str() {
+        "chrome" | "chromium" | "edge" | "brave" | "firefox" | "opera" | "vivaldi" | "whale" | "safari" => {
+            Some(browser.trim().to_lowercase())
+        }
+        _ => None,
+    }
 }
 
 impl ExtractorService {
     pub fn new(custom_path: Option<String>) -> Self {
-        Self { custom_path }
+        Self {
+            custom_path,
+            cookies_browser: std::sync::Arc::new(std::sync::RwLock::new(None)),
+        }
+    }
+
+    /// Set (or clear) the browser yt-dlp should borrow cookies from.
+    /// This is how YouTube's "Sign in to confirm you're not a bot" check is
+    /// satisfied: the user stays logged in in their own browser, and yt-dlp
+    /// reuses that browser session. NovaDownload itself never asks for a
+    /// YouTube login.
+    pub fn set_cookies_browser(&self, browser: &str) {
+        if let Ok(mut slot) = self.cookies_browser.write() {
+            *slot = normalize_cookies_browser(browser);
+        }
+    }
+
+    /// yt-dlp arguments for cookie borrowing (empty when disabled).
+    pub fn cookie_args(&self) -> Vec<String> {
+        match &*self.cookies_browser.read().unwrap_or_else(|e| e.into_inner()) {
+            Some(browser) => {
+                vec!["--cookies-from-browser".to_string(), browser.clone()]
+            }
+            None => Vec::new(),
+        }
     }
 
     /// Check if a URL looks like a supported media website (YouTube, TikTok, Facebook, Dailymotion, etc.) or media stream
@@ -274,14 +310,17 @@ impl ExtractorService {
         let bin_path = self.ensure_binary(app).await?;
         let normalized_url = Self::normalize_url(url);
 
+        let mut args: Vec<String> = vec![
+            "--dump-single-json".to_string(),
+            "--no-warnings".to_string(),
+            "--no-playlist".to_string(),
+            "--skip-download".to_string(),
+        ];
+        args.extend(self.cookie_args());
+        args.push(normalized_url.to_string());
+
         let output = Command::new(&bin_path)
-            .args(&[
-                "--dump-single-json",
-                "--no-warnings",
-                "--no-playlist",
-                "--skip-download",
-                &normalized_url,
-            ])
+            .args(&args)
             .output()
             .await
             .map_err(|e| AppError::Internal(format!("Failed to execute extractor: {}", e)))?;
@@ -289,6 +328,16 @@ impl ExtractorService {
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             error!("yt-dlp error: {}", stderr);
+            let lower = stderr.to_lowercase();
+            if lower.contains("sign in to confirm")
+                || lower.contains("not a bot")
+                || lower.contains("--cookies")
+            {
+                return Err(AppError::Internal(
+                    "YouTube is asking for a sign-in (bot check). NovaDownload does not need its own login: go to Settings > Browser, enable 'Borrow cookies from' for the browser where you are logged in to YouTube, then retry. Or tap 'Switch to Direct Download'."
+                        .to_string(),
+                ));
+            }
             return Err(AppError::Internal(format!(
                 "Failed to extract video information: {}",
                 stderr.lines().next().unwrap_or("Unknown extractor error")
@@ -460,6 +509,15 @@ impl ExtractorService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_normalize_cookies_browser() {
+        assert_eq!(normalize_cookies_browser("chrome").as_deref(), Some("chrome"));
+        assert_eq!(normalize_cookies_browser(" Firefox ").as_deref(), Some("firefox"));
+        assert_eq!(normalize_cookies_browser("EDGE").as_deref(), Some("edge"));
+        assert_eq!(normalize_cookies_browser(""), None);
+        assert_eq!(normalize_cookies_browser("not-a-browser"), None);
+    }
 
     #[test]
     fn test_is_media_url() {

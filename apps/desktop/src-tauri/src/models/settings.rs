@@ -22,6 +22,11 @@ pub struct AppSettings {
     pub browser_bridge_port: u16,
     pub browser_bridge_token: String,
     pub ffmpeg_path: Option<String>,
+    // Browser to borrow cookies from for yt-dlp media downloads
+    // ("" = off, otherwise e.g. "chrome", "firefox", "edge", "brave").
+    // serde(default) keeps settings saved by older versions loading fine.
+    #[serde(default)]
+    pub media_cookies_browser: String,
 }
 
 impl Default for AppSettings {
@@ -60,6 +65,7 @@ impl Default for AppSettings {
             browser_bridge_port: 64123,
             browser_bridge_token: uuid::Uuid::new_v4().to_string(),
             ffmpeg_path: None,
+            media_cookies_browser: String::new(),
         }
     }
 }
