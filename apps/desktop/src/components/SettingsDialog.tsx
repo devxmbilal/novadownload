@@ -202,6 +202,16 @@ export const SettingsDialog: React.FC = () => {
                     />
                     <span className="text-foreground font-medium">Minimize to System Tray on Close</span>
                   </label>
+
+                  <label className="flex items-center gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={formData.auto_categorize}
+                      onChange={(e) => handleChange('auto_categorize', e.target.checked)}
+                      className="rounded text-primary focus:ring-primary h-4 w-4"
+                    />
+                    <span className="text-foreground font-medium">Auto-sort downloads into category folders (Videos, Music, Documents…)</span>
+                  </label>
                 </div>
               </div>
             )}
@@ -252,7 +262,22 @@ export const SettingsDialog: React.FC = () => {
                     <option value={5242880}>5 MB/s</option>
                     <option value={10485760}>10 MB/s</option>
                     <option value={20971520}>20 MB/s</option>
+                    {!([0, 1048576, 5242880, 10485760, 20971520].includes(formData.global_speed_limit)) && (
+                      <option value={formData.global_speed_limit}>
+                        Custom ({Math.round(formData.global_speed_limit / 1024)} KB/s)
+                      </option>
+                    )}
                   </select>
+                  <div className="flex items-center gap-2">
+                    <span className="text-muted-foreground">or custom (KB/s, 0 = unlimited):</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={Math.round((formData.global_speed_limit || 0) / 1024)}
+                      onChange={(e) => handleChange('global_speed_limit', Math.max(0, parseInt(e.target.value, 10) || 0) * 1024)}
+                      className="w-28 px-2 py-1.5 rounded-md bg-secondary/60 border border-border focus:border-primary outline-none transition font-mono text-xs text-foreground"
+                    />
+                  </div>
                 </div>
 
                 <div className="space-y-1.5">

@@ -10,6 +10,8 @@
     "fs:default",
     "notification:default",
     "clipboard-manager:default",
-    "opener:default"
+    "opener:default",
+    "updater:default",
+    "process:default"
   ]
 }

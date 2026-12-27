@@ -28,12 +28,15 @@ export const DownloadTable: React.FC = () => {
     activeStatus,
     searchQuery,
     setSelectedId,
+    setSearchQuery,
+    fetchDownloads,
+    error,
     pauseDownload,
     resumeDownload,
     deleteDownload,
   } = useDownloadStore();
 
-  const { openContextMenu } = useUIStore();
+  const { openContextMenu, openAddDialog } = useUIStore();
 
   // Filter downloads
   const filteredDownloads = downloads.filter((d) => {
@@ -123,6 +126,30 @@ export const DownloadTable: React.FC = () => {
             Queued
           </span>
         );
+      case 'pending':
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-muted text-muted-foreground border border-border">
+            Pending
+          </span>
+        );
+      case 'processing':
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/15 text-sky-400 border border-sky-500/20">
+            Processing
+          </span>
+        );
+      case 'merging':
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-violet-500/15 text-violet-400 border border-violet-500/20">
+            Merging
+          </span>
+        );
+      case 'cancelled':
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-muted text-muted-foreground border border-border">
+            Cancelled
+          </span>
+        );
       default:
         return (
           <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-muted text-muted-foreground">
@@ -182,6 +209,19 @@ export const DownloadTable: React.FC = () => {
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-background">
+      {error && (
+        <div className="flex items-center justify-between gap-3 px-3 py-2 bg-rose-500/10 border-b border-rose-500/30 text-rose-400 text-xs">
+          <span className="truncate" title={error}>
+            Could not load downloads: {error}
+          </span>
+          <button
+            onClick={() => fetchDownloads()}
+            className="flex-shrink-0 px-2 py-1 rounded bg-rose-500/20 hover:bg-rose-500/30 font-semibold cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       {/* Table Content */}
       <div className="flex-1 overflow-auto">
         <table className="w-full text-left text-xs border-collapse">
@@ -202,9 +242,32 @@ export const DownloadTable: React.FC = () => {
             {filteredDownloads.length === 0 ? (
               <tr>
                 <td colSpan={9} className="py-20 text-center text-muted-foreground">
-                  <div className="flex flex-col items-center justify-center gap-2">
+                  <div className="flex flex-col items-center justify-center gap-3">
                     <File className="w-8 h-8 opacity-30" />
-                    <span>No downloads found</span>
+                    {downloads.length === 0 ? (
+                      <>
+                        <span>No downloads yet</span>
+                        <button
+                          onClick={() => openAddDialog()}
+                          className="px-3 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold cursor-pointer"
+                        >
+                          Add your first download
+                        </button>
+                        <span className="text-[11px]">or drag a link here</span>
+                      </>
+                    ) : searchQuery.trim() ? (
+                      <>
+                        <span>No matches for &ldquo;{searchQuery.trim()}&rdquo;</span>
+                        <button
+                          onClick={() => setSearchQuery('')}
+                          className="px-3 py-1.5 rounded-md bg-secondary hover:bg-secondary/80 text-foreground text-xs font-semibold cursor-pointer"
+                        >
+                          Clear search
+                        </button>
+                      </>
+                    ) : (
+                      <span>No downloads in this view</span>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -259,7 +322,17 @@ export const DownloadTable: React.FC = () => {
                     </td>
 
                     {/* Status Badge */}
-                    <td className="py-2.5 px-2 whitespace-nowrap">{getStatusBadge(dl.status, dl.file_exists)}</td>
+                    <td className="py-2.5 px-2 whitespace-nowrap">
+                      {getStatusBadge(dl.status, dl.file_exists)}
+                      {dl.status === 'failed' && dl.error_message && (
+                        <div
+                          className="mt-1 max-w-[10rem] truncate text-[10px] text-rose-400"
+                          title={dl.error_message}
+                        >
+                          {dl.error_message}
+                        </div>
+                      )}
+                    </td>
 
                     {/* Progress Bar & Percentage */}
                     <td className="py-2.5 px-3">
@@ -267,7 +340,14 @@ export const DownloadTable: React.FC = () => {
                         <div className="flex justify-between text-[11px] font-mono">
                           <span>{percentage !== null ? `${percentage}%` : dl.status === 'downloading' ? 'Downloading...' : '-'}</span>
                         </div>
-                        <div className="w-full bg-secondary/80 rounded-full h-1.5 overflow-hidden relative">
+                        <div
+                          className="w-full bg-secondary/80 rounded-full h-1.5 overflow-hidden relative"
+                          role="progressbar"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={percentage ?? undefined}
+                          aria-label={`${dl.file_name} download progress`}
+                        >
                           {percentage !== null ? (
                             <div
                               className={`h-full rounded-full transition-all duration-300 ease-out ${
@@ -370,10 +450,12 @@ export const DownloadTable: React.FC = () => {
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            deleteDownload(dl.id, false);
+                            if (window.confirm(`Remove "${dl.file_name}" from the list? The file on disk will NOT be deleted.`)) {
+                              deleteDownload(dl.id, false);
+                            }
                           }}
                           className="p-1 hover:bg-destructive/20 rounded text-muted-foreground hover:text-destructive transition"
-                          title="Delete"
+                          title="Remove from list"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>

@@ -4,7 +4,7 @@
   <strong>Professional, High-Speed IDM-Style Desktop Download Manager</strong>
 </p>
 
-NovaDownload is a modern, fast, and feature-complete desktop download manager built with **Tauri 2**, **Rust**, **Tokio**, and **React**. It features multi-connection chunking, automatic resumption, bandwidth throttling, smart queues, scheduling, automatic file categorization, and seamless browser integration.
+NovaDownload is a modern, fast desktop download manager built with **Tauri 2**, **Rust**, **Tokio**, and **React**. It features multi-connection chunking, automatic resumption, global bandwidth throttling, queues with concurrent-download limits, basic scheduling, automatic file categorization, and seamless browser integration.
 
 ---
 
@@ -12,13 +12,13 @@ NovaDownload is a modern, fast, and feature-complete desktop download manager bu
 
 - **Multi-Connection Acceleration**: Splits files into up to 16 concurrent threads using HTTP Range requests for maximum bandwidth utilization.
 - **Robust Resumption & Recovery**: Recovers from network loss, app restarts, and sudden power outages without corrupted files.
-- **Atomic File Writing**: Writes safely to `.part` files and renames only after 100% completion and integrity checks.
+- **Atomic File Writing**: Writes safely to `.part` files and renames only after the received size matches the expected total.
 - **Real-Time Speed & ETA Analytics**: Rolling 60-second speed history graph, average speed metrics, and dynamic ETA estimation.
-- **Bandwidth Speed Limiter**: Global and per-download bandwidth throttling.
+- **Bandwidth Speed Limiter**: Global bandwidth throttling with preset or custom KB/s values.
 - **Queue & Scheduler**: Prioritized queues with concurrent download limits and automated time-of-day scheduling.
 - **Smart Categorization**: Automatically organizes downloads into Videos, Music, Documents, Images, Archives, and Programs.
 - **Clipboard URL Monitor**: Detects copied download links and prompts to download.
-- **FFmpeg Integration**: Merges audio/video streams, extracts audio, and remuxes media formats safely.
+- **FFmpeg Detection**: Detects a local FFmpeg binary (or a custom path in Settings) for media workflows.
 - **Browser Extension**: One-click right-click context menu and popup download handoff for Chrome and Firefox.
 - **Windows Tray Integration**: Minimizes to tray, supports background operations, and native desktop notifications.
 
@@ -46,7 +46,7 @@ NovaDownload is a modern, fast, and feature-complete desktop download manager bu
 
 ```bash
 # Clone the repository
-git clone https://github.com/novadownload/novadownload.git
+git clone https://github.com/devxmbilal/novadownload.git
 cd novadownload
 
 # Install dependencies across all packages

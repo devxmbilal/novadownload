@@ -475,6 +475,70 @@ impl Database {
         Ok(ids)
     }
 
+    // --- Schedules CRUD ---
+    pub async fn list_schedules(&self) -> AppResult<Vec<Schedule>> {
+        let conn = self.conn.lock().await;
+        let mut stmt = conn.prepare(
+            "SELECT id, download_id, queue_id, start_at, end_at, days_of_week, enabled FROM schedules ORDER BY start_at ASC",
+        )?;
+        let parse_dt = |s: String| -> Option<DateTime<Utc>> {
+            DateTime::parse_from_rfc3339(&s)
+                .map(|t| t.with_timezone(&Utc))
+                .ok()
+        };
+        let iter = stmt.query_map([], |row| {
+            let start_str: Option<String> = row.get(3)?;
+            let end_str: Option<String> = row.get(4)?;
+            let enabled_int: i64 = row.get(6)?;
+            Ok(Schedule {
+                id: row.get(0)?,
+                download_id: row.get(1)?,
+                queue_id: row.get(2)?,
+                start_at: start_str.and_then(parse_dt),
+                end_at: end_str.and_then(parse_dt),
+                days_of_week: row.get(5)?,
+                enabled: enabled_int != 0,
+            })
+        })?;
+        let mut list = Vec::new();
+        for item in iter {
+            list.push(item?);
+        }
+        Ok(list)
+    }
+
+    pub async fn insert_schedule(&self, schedule: &Schedule) -> AppResult<()> {
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "INSERT INTO schedules (id, download_id, queue_id, start_at, end_at, days_of_week, enabled) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            params![
+                schedule.id,
+                schedule.download_id,
+                schedule.queue_id,
+                schedule.start_at.map(|t| t.to_rfc3339()),
+                schedule.end_at.map(|t| t.to_rfc3339()),
+                schedule.days_of_week,
+                if schedule.enabled { 1 } else { 0 },
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub async fn delete_schedule(&self, id: &str) -> AppResult<()> {
+        let conn = self.conn.lock().await;
+        conn.execute("DELETE FROM schedules WHERE id = ?", params![id])?;
+        Ok(())
+    }
+
+    pub async fn set_schedule_enabled(&self, id: &str, enabled: bool) -> AppResult<()> {
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE schedules SET enabled = ? WHERE id = ?",
+            params![if enabled { 1 } else { 0 }, id],
+        )?;
+        Ok(())
+    }
+
     // --- Queues CRUD ---
     pub async fn get_queues(&self) -> AppResult<Vec<Queue>> {
         let conn = self.conn.lock().await;

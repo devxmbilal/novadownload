@@ -1,5 +1,5 @@
 import React from 'react';
-import { Plus, Play, Pause, Search, Settings, Gauge, DownloadCloud, LayoutList, LayoutGrid, Trash2 } from 'lucide-react';
+import { Plus, Play, Pause, Search, Settings, Gauge, DownloadCloud, LayoutList, LayoutGrid, Trash2, X } from 'lucide-react';
 import { useDownloadStore } from '../stores/downloadStore';
 import { useUIStore } from '../stores/uiStore';
 import { useSettingsStore } from '../stores/settingsStore';
@@ -78,9 +78,15 @@ export const Header: React.FC = () => {
         )}
 
         {/* Speed Limiter Quick Menu */}
-        <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-secondary/80 border border-border/50 text-xs font-medium">
+        <div
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-secondary/80 border border-border/50 text-xs font-medium"
+          title="Global speed limit (applies to all downloads)"
+        >
           <Gauge className="w-3.5 h-3.5 text-muted-foreground" />
+          <label htmlFor="global-speed-limit" className="sr-only">Global speed limit (all downloads)</label>
           <select
+            id="global-speed-limit"
+            aria-label="Global speed limit (all downloads)"
             value={settings?.global_speed_limit || 0}
             onChange={handleSpeedLimitChange}
             className="bg-transparent text-xs text-foreground outline-none cursor-pointer pr-1"
@@ -127,10 +133,21 @@ export const Header: React.FC = () => {
           <input
             type="text"
             placeholder="Search downloads..."
+            aria-label="Search downloads"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-44 pl-8 pr-3 py-1.5 rounded-md bg-secondary/70 hover:bg-secondary border border-border/50 focus:border-primary focus:bg-background text-xs outline-none transition"
+            className="w-44 pl-8 pr-7 py-1.5 rounded-md bg-secondary/70 hover:bg-secondary border border-border/50 focus:border-primary focus:bg-background text-xs outline-none transition"
           />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery('')}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-muted-foreground hover:text-foreground cursor-pointer"
+              title="Clear search"
+              aria-label="Clear search"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         <button

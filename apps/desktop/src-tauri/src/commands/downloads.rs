@@ -153,6 +153,32 @@ pub async fn start_or_resume_download(
         spawn_media_download(&app, &state, dl).await;
         Ok(())
     } else {
+        // Enforce the "Max Concurrent Downloads" setting at the command
+        // layer too: when all slots are busy, park this download as Queued
+        // instead of starting it immediately (the queue worker will pick
+        // it up as soon as a slot frees up).
+        if dl.status != DownloadStatus::Downloading {
+            let settings = state.settings_mgr.get_settings().await;
+            let max_concurrent = (settings.max_concurrent_downloads as usize).max(1);
+            let all = state.db.list_downloads().await.map_err(|e| e.to_string())?;
+            let active = all
+                .iter()
+                .filter(|d| d.status == DownloadStatus::Downloading && d.id != dl.id)
+                .count();
+            if active >= max_concurrent {
+                state
+                    .db
+                    .update_download_status(download_id, DownloadStatus::Queued, None)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let _ = app.emit("download:status_changed", serde_json::json!({
+                    "download_id": download_id,
+                    "status": "queued"
+                }));
+                return Ok(());
+            }
+        }
+
         state
             .engine
             .start_download(app, download_id)
@@ -431,6 +457,13 @@ pub async fn spawn_media_download(
     cmd.arg("--newline");
     cmd.arg("--no-colors");
     cmd.env("PYTHONIOENCODING", "utf-8");
+    // Respect the global speed limit for media downloads too (previously
+    // the limiter only applied to the chunk engine).
+    let settings = state.settings_mgr.get_settings().await;
+    if settings.global_speed_limit > 0 {
+        cmd.arg("--limit-rate");
+        cmd.arg(settings.global_speed_limit.to_string());
+    }
     cmd.args(&[
         "--progress-template",
         "download:NOVA_PROG:%(info.format_id)s:%(progress.downloaded_bytes)s:%(progress.total_bytes)s:%(progress.total_bytes_estimate)s:%(progress.speed)s:%(progress.eta)s",
@@ -919,6 +952,67 @@ fn parse_eta_str(s: &str) -> i64 {
     } else {
         0
     }
+}
+
+#[tauri::command]
+pub async fn list_schedules(
+    state: State<'_, AppState>,
+) -> Result<Vec<Schedule>, String> {
+    state.db.list_schedules().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn create_schedule(
+    state: State<'_, AppState>,
+    download_id: String,
+    start_time: String,
+    days_of_week: String,
+) -> Result<Schedule, String> {
+    // The linked download must exist so the scheduler has something to start.
+    let existing = state
+        .db
+        .get_download(&download_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    if existing.is_none() {
+        return Err(format!("Download not found: {}", download_id));
+    }
+
+    let parsed_time = chrono::NaiveTime::parse_from_str(start_time.trim(), "%H:%M")
+        .map_err(|_| format!("Invalid start time '{}', expected HH:MM", start_time))?;
+
+    let today = Utc::now().date_naive();
+    let start_at = today.and_time(parsed_time).and_utc();
+
+    let schedule = Schedule {
+        id: Uuid::new_v4().to_string(),
+        download_id: Some(download_id),
+        queue_id: None,
+        start_at: Some(start_at),
+        end_at: None,
+        days_of_week,
+        enabled: true,
+    };
+
+    state
+        .db
+        .insert_schedule(&schedule)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    Ok(schedule)
+}
+
+#[tauri::command]
+pub async fn delete_schedule(
+    state: State<'_, AppState>,
+    schedule_id: String,
+) -> Result<(), String> {
+    state
+        .db
+        .delete_schedule(&schedule_id)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

@@ -18,6 +18,7 @@ import {
 import { useDownloadStore } from '../stores/downloadStore';
 import { useUIStore } from '../stores/uiStore';
 import { DownloadCategory } from '../types';
+import { getCategoryFromFilename } from '../lib/utils';
 
 export const Sidebar: React.FC = () => {
   const { downloads, activeCategory, activeStatus, setActiveCategory, setActiveStatus } =
@@ -29,17 +30,9 @@ export const Sidebar: React.FC = () => {
 
   const countByCategory = (category: string) => {
     if (category === 'All') return downloads.length;
-    return downloads.filter((d) => {
-      // Map category
-      const ext = d.file_name.split('.').pop()?.toLowerCase() || '';
-      if (category === 'Videos') return ['mp4', 'mkv', 'webm', 'avi', 'mov'].includes(ext);
-      if (category === 'Music') return ['mp3', 'wav', 'flac', 'aac', 'm4a'].includes(ext);
-      if (category === 'Documents') return ['pdf', 'doc', 'docx', 'txt', 'xls', 'xlsx'].includes(ext);
-      if (category === 'Images') return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'].includes(ext);
-      if (category === 'Archives') return ['zip', 'rar', '7z', 'tar', 'gz'].includes(ext);
-      if (category === 'Programs') return ['exe', 'msi', 'apk', 'bat'].includes(ext);
-      return false;
-    }).length;
+    // Use the same shared classifier as the list filter so sidebar counts
+    // always agree with the rows that are actually shown.
+    return downloads.filter((d) => getCategoryFromFilename(d.file_name, d.mime_type) === category).length;
   };
 
   const navItems = [
@@ -179,7 +172,7 @@ export const Sidebar: React.FC = () => {
 
       {/* Footer Info */}
       <div className="pt-3 border-t border-sidebar-border text-[11px] text-muted-foreground/70 flex items-center justify-between px-2">
-        <span>v1.1.0</span>
+        <span>v1.2.0</span>
         <span>IDM Engine</span>
       </div>
     </aside>

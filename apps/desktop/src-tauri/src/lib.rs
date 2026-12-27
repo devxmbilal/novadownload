@@ -46,6 +46,8 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let app_handle = app.handle().clone();
 
@@ -81,7 +83,7 @@ pub fn run() {
             });
 
             let engine = DownloadEngine::new(db.clone());
-            let queue_mgr = QueueManager::new(db.clone(), engine.clone());
+            let queue_mgr = QueueManager::new(db.clone(), engine.clone(), settings_mgr.clone());
             let scheduler = SchedulerService::new(db.clone(), engine.clone());
             let ffmpeg = FFmpegService::default();
             let notifications = NotificationService::new();
@@ -224,6 +226,9 @@ pub fn run() {
             commands::extract_media_info,
             commands::create_media_download,
             commands::delete_missing_downloads,
+            commands::list_schedules,
+            commands::create_schedule,
+            commands::delete_schedule,
         ])
         .run(tauri::generate_context!())
         .expect("error while running NovaDownload application");

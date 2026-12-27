@@ -1,6 +1,6 @@
 [package]
 name = "novadownload"
-version = "1.1.0"
+version = "1.2.0"
 description = "NovaDownload - Professional Desktop Download Manager"
 authors = ["NovaDownload Contributors"]
 license = "MIT"
@@ -21,6 +21,8 @@ tauri-plugin-fs = "2.0.0"
 tauri-plugin-notification = "2.0.0"
 tauri-plugin-clipboard-manager = "2.0.0"
 tauri-plugin-opener = "2.0.0"
+tauri-plugin-updater = "2.0.0"
+tauri-plugin-process = "2.0.0"
 
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

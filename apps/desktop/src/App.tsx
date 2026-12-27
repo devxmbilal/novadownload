@@ -9,6 +9,7 @@ import { SettingsDialog } from './components/SettingsDialog';
 import { DownloadCompleteModal } from './components/DownloadCompleteModal';
 import { ContextMenu } from './components/ContextMenu';
 import { DashboardView } from './components/DashboardView';
+import { ScheduledView } from './components/ScheduledView';
 import { useDownloadStore } from './stores/downloadStore';
 import { useSettingsStore } from './stores/settingsStore';
 import { useUIStore } from './stores/uiStore';
@@ -27,6 +28,32 @@ export function App() {
 
   const { fetchSettings, detectFFmpeg } = useSettingsStore();
   const { currentView, openAddDialog, openSettings, viewMode, addDialogSessions, closeAddDialog } = useUIStore();
+
+  // Auto-update check (desktop/Tauri runtime only). Fails silently in
+  // browser dev mode and when no signed update endpoint is published yet.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { check } = await import('@tauri-apps/plugin-updater');
+        const update = await check();
+        if (cancelled || !update) return;
+        const proceed = window.confirm(
+          `NovaDownload ${update.version} is available. Update now? The app will restart after updating.`,
+        );
+        if (!proceed) return;
+        await update.downloadAndInstall();
+        const { relaunch } = await import('@tauri-apps/plugin-process');
+        await relaunch();
+      } catch (e) {
+        console.warn('Update check failed:', e);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     // Initial fetch
@@ -116,6 +143,8 @@ export function App() {
         <Sidebar />
         {currentView === 'dashboard' ? (
           <DashboardView />
+        ) : currentView === 'scheduled' ? (
+          <ScheduledView />
         ) : (
           <main className="flex flex-1 overflow-hidden">
             {viewMode === 'grid' ? <DownloadGridView /> : <DownloadTable />}

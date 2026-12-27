@@ -105,7 +105,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
             : (fresh.percentage ?? 0);
           return { ...fresh, percentage: pct };
         });
-        return { downloads: merged, isLoading: false };
+        return { downloads: merged, isLoading: false, error: null };
       });
     } catch (e: any) {
       set({ error: e?.toString() || 'Failed to fetch downloads', isLoading: false });
@@ -204,7 +204,13 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   },
 
   setSelectedId: (id: string | null) => {
-    set({ selectedId: id });
+    // Reset the speed graph so the detail panel never shows the previous
+    // download's history when selection changes.
+    set({
+      selectedId: id,
+      speedHistory: Array.from({ length: 60 }, (_, i) => ({ time: `${60 - i}s`, speed: 0 })),
+      chunks: [],
+    });
     if (id) {
       get().fetchChunks(id);
     }

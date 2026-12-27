@@ -11,13 +11,15 @@ import {
   Globe,
   FileCode,
   CheckCircle2,
+  Play,
+  Pause,
 } from 'lucide-react';
 import { useDownloadStore } from '../stores/downloadStore';
 import { formatBytes, formatSpeed, formatEta } from '../lib/utils';
 import { invoke } from '@tauri-apps/api/core';
 
 export const DownloadDetailPanel: React.FC = () => {
-  const { downloads, selectedId, setSelectedId, speedHistory, chunks } = useDownloadStore();
+  const { downloads, selectedId, setSelectedId, speedHistory, chunks, pauseDownload, resumeDownload } = useDownloadStore();
 
   const selectedDownload = downloads.find((d) => d.id === selectedId);
 
@@ -67,6 +69,37 @@ export const DownloadDetailPanel: React.FC = () => {
 
       {/* Scrollable Content */}
       <div className="flex-1 overflow-y-auto p-4 space-y-5">
+        {selectedDownload.status === 'failed' && selectedDownload.error_message && (
+          <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300">
+            <div className="font-semibold mb-0.5">Download failed</div>
+            <div className="break-words">{selectedDownload.error_message}</div>
+          </div>
+        )}
+
+        {/* Status actions */}
+        <div className="flex gap-2">
+          {selectedDownload.status === 'downloading' && (
+            <button
+              onClick={() => pauseDownload(selectedDownload.id)}
+              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 font-medium transition cursor-pointer"
+            >
+              <Pause className="w-3.5 h-3.5" />
+              <span>Pause</span>
+            </button>
+          )}
+          {(selectedDownload.status === 'paused' ||
+            selectedDownload.status === 'failed' ||
+            selectedDownload.status === 'queued') && (
+            <button
+              onClick={() => resumeDownload(selectedDownload.id)}
+              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 font-medium transition cursor-pointer"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>{selectedDownload.status === 'failed' ? 'Retry' : 'Resume'}</span>
+            </button>
+          )}
+        </div>
+
         {/* Speed Graph */}
         <div className="space-y-2">
           <div className="flex justify-between items-center text-[11px]">

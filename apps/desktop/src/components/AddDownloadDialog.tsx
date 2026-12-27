@@ -61,8 +61,6 @@ export const AddDownloadDialog: React.FC<AddDownloadDialogProps> = ({
   const [directory, setDirectory] = useState('');
   const [category, setCategory] = useState('Other');
   const [connections, setConnections] = useState(4);
-  const [speedLimit, setSpeedLimit] = useState(0);
-
   const [isProbing, setIsProbing] = useState(false);
   const [probeResult, setProbeResult] = useState<UrlProbeResult | null>(null);
   const [probeError, setProbeError] = useState<string | null>(null);
@@ -81,6 +79,7 @@ export const AddDownloadDialog: React.FC<AddDownloadDialogProps> = ({
   });
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef({ mouseX: 0, mouseY: 0, posX: 0, posY: 0 });
+  const probeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleHeaderMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
@@ -364,7 +363,6 @@ export const AddDownloadDialog: React.FC<AddDownloadDialogProps> = ({
         category,
         connections,
         start_immediately: startNow,
-        speed_limit: speedLimit > 0 ? speedLimit : undefined,
       });
       effectiveOnClose();
     } catch (e: any) {
@@ -464,8 +462,17 @@ export const AddDownloadDialog: React.FC<AddDownloadDialogProps> = ({
                   onChange={(e) => {
                     setUrl(e.target.value);
                     if (e.target.value.length > 8) {
-                      handleUrlChange(e.target.value);
+                      // Debounce probing: typing a URL used to probe on every
+                      // keystroke (a network request each time). Probe once
+                      // typing pauses, and immediately on blur below.
+                      if (probeTimerRef.current) clearTimeout(probeTimerRef.current);
+                      const value = e.target.value;
+                      probeTimerRef.current = setTimeout(() => handleUrlChange(value), 400);
                     }
+                  }}
+                  onBlur={(e) => {
+                    if (probeTimerRef.current) clearTimeout(probeTimerRef.current);
+                    if (e.target.value.length > 8) handleUrlChange(e.target.value);
                   }}
                   className="flex-1 px-3 py-2 rounded-md bg-secondary/60 border border-border focus:border-primary focus:bg-background outline-none transition font-mono text-xs text-foreground"
                   autoFocus

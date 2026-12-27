@@ -28,12 +28,15 @@ export const DownloadGridView: React.FC = () => {
     activeStatus,
     searchQuery,
     setSelectedId,
+    setSearchQuery,
+    fetchDownloads,
+    error,
     pauseDownload,
     resumeDownload,
     deleteDownload,
   } = useDownloadStore();
 
-  const { openContextMenu } = useUIStore();
+  const { openContextMenu, openAddDialog } = useUIStore();
 
   // Filter downloads
   const filteredDownloads = downloads.filter((d) => {
@@ -115,6 +118,30 @@ export const DownloadGridView: React.FC = () => {
             Queued
           </span>
         );
+      case 'pending':
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-muted/80 text-muted-foreground border border-border backdrop-blur-sm">
+            Pending
+          </span>
+        );
+      case 'processing':
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/30 backdrop-blur-sm">
+            Processing
+          </span>
+        );
+      case 'merging':
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-violet-500/20 text-violet-300 border border-violet-500/30 backdrop-blur-sm">
+            Merging
+          </span>
+        );
+      case 'cancelled':
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-muted/80 text-muted-foreground border border-border backdrop-blur-sm">
+            Cancelled
+          </span>
+        );
       default:
         return (
           <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-muted/80 text-muted-foreground">
@@ -138,9 +165,42 @@ export const DownloadGridView: React.FC = () => {
 
   if (filteredDownloads.length === 0) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center gap-2 text-muted-foreground bg-background">
+      <div className="flex-1 flex flex-col items-center justify-center gap-3 text-muted-foreground bg-background">
         <File className="w-12 h-12 opacity-20" />
-        <p className="text-sm font-medium">No downloads found</p>
+        {error ? (
+          <>
+            <p className="text-sm font-medium text-rose-400">Could not load downloads: {error}</p>
+            <button
+              onClick={() => fetchDownloads()}
+              className="px-3 py-1.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-semibold cursor-pointer"
+            >
+              Retry
+            </button>
+          </>
+        ) : downloads.length === 0 ? (
+          <>
+            <p className="text-sm font-medium">No downloads yet</p>
+            <button
+              onClick={() => openAddDialog()}
+              className="px-3 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold cursor-pointer"
+            >
+              Add your first download
+            </button>
+            <p className="text-[11px]">or drag a link here</p>
+          </>
+        ) : searchQuery.trim() ? (
+          <>
+            <p className="text-sm font-medium">No matches for &ldquo;{searchQuery.trim()}&rdquo;</p>
+            <button
+              onClick={() => setSearchQuery('')}
+              className="px-3 py-1.5 rounded-md bg-secondary hover:bg-secondary/80 text-foreground text-xs font-semibold cursor-pointer"
+            >
+              Clear search
+            </button>
+          </>
+        ) : (
+          <p className="text-sm font-medium">No downloads in this view</p>
+        )}
       </div>
     );
   }
@@ -213,6 +273,11 @@ export const DownloadGridView: React.FC = () => {
                   >
                     {dl.file_name}
                   </h4>
+                  {dl.status === 'failed' && dl.error_message && (
+                    <p className="mt-1 text-[10px] text-rose-400 truncate" title={dl.error_message}>
+                      {dl.error_message}
+                    </p>
+                  )}
                 </div>
 
                 {/* Progress Bar */}
